@@ -51,3 +51,65 @@
 - 本 transcript 记录方案
 
 ---
+
+## Session 2: 代码实现 (Q1-Q4 全量) — 2026-07-14
+
+### 用户指令
+> 继续（plan approved 后自动开始实施）
+
+### Agent 行为
+1. **环境搭建**：
+   - 创建 `ai_infra` conda 环境 (python 3.10)
+   - 安装 torch 2.5.1+cu121（从 PyTorch 官方 wheel）
+   - 安装 transformers 5.13.1 / FastAPI / datasets / 等依赖
+   - 后台启动 Qwen2.5-7B-Instruct 下载（hf-mirror，~15GB）
+
+2. **Q1 Security PoC** (`security_poc.py`)：
+   - 实现最近邻攻击 + 线性探测攻击
+   - 实现 DP noise / 随机投影 / 多层深度缓解
+   - 合成 embedding 测试通过：embedding 输出 100% 可逆，σ=0.5 降到 15.6%
+   - 适配 transformers 5.x API（从 `model_utils.py` 导入 `get_hidden_states_at_layer`）
+
+3. **Q2 Split Inference** (onprem_server + cloud_server)：
+   - 发现 transformers 5.x API 变化：`Qwen2DecoderLayer.forward` 需要
+     预计算 `position_embeddings`（rotary cos/sin），用 `create_causal_mask` 构造掩码
+   - 编写 `model_utils.py` 封装拆分逻辑（适配新 API）
+   - onprem: FastAPI + OpenAI 兼容接口 + 自回归循环
+   - cloud: FastAPI + 28 层 decoder forward + KV cache
+   - transport: torch.save 序列化 + base64 编码 + 可选网络模拟
+
+4. **Q3 Optimize**：
+   - `network_sim.py` 验证通过：500km RTT=5ms，decode round-trip=5.19ms，prefill=52ms
+   - `compression.py` 验证通过：INT8 量化 2× 压缩，余弦相似度 >0.999
+   - `benchmark.py`：顺序 vs 并发对比框架
+
+5. **Q4 Projection**：
+   - `projection.py` 验证通过：Qwen3-32B/DeepSeek-V3 on H20/910B 预测
+   - `calibrate.py` 验证通过：从实测反推 MFU/MBU 再外推大模型
+   - model_specs.json / gpu_specs.json 数据库
+
+6. **文档**：
+   - `docs/architecture.md`（含 Mermaid 流程图 + 安全边界图）
+   - 每个 Q 目录的 README.md
+   - 根 README.md（快速开始 + 技术栈 + 结论可推广性）
+
+### 当前状态 (收工时)
+- ✅ 所有 Python 代码通过 `py_compile` 语法检查
+- ✅ Q3/Q4 独立模块验证通过（不依赖模型）
+- ✅ Q1 攻击逻辑用合成数据验证通过
+- ⏳ Qwen2.5-7B 模型下载中（12GB/~15GB，4 个分片还在下）
+- ❌ 尚未跑 Q1 完整 PoC（需模型）
+- ❌ 尚未跑 Q2 split inference 实际推理（需模型）
+- ❌ 尚未跑 Q2 GSM8K 评测
+- ❌ 尚未跑 Q3 带网络模拟的 benchmark
+
+### Agent 成功点
+- 快速适配 transformers 5.x API 变化（发现 decoder layer 签名改了，及时调整）
+- Q3 network_sim / compression 一次验证通过
+- Q4 预测模型 + 校准链路一次跑通
+
+### Agent 失败点
+- 最初 security_poc.py 用了 transformers 4.x 的旧 API，
+  需要重写为 5.x 的 `create_causal_mask`（通过提取到 model_utils.py 解决）
+
+---
