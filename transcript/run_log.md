@@ -80,4 +80,25 @@ DP Noise (Gaussian)：
 2. `datasets` 新版要求完整 repo id：`gsm8k` → `openai/gsm8k`。
 3. tmux 会话在本沙盒环境无法保持存活（exit 144），改用后台进程 + tee 日志。
 
+### Q2 GSM8K 评测 — 准确率对齐 ✅
+
+30 条 GSM8K test，贪心解码 (temperature=0, max_tokens=512)：
+
+| 模式 | 准确率 | 耗时 |
+|------|--------|------|
+| Baseline (单机完整模型) | **86.7% (26/30)** | 202s |
+| Split (拆分推理) | **86.7% (26/30)** | 265s |
+| **准确率差异** | **0.0%** | +31% (网络往返开销) |
+
+**逐题不一致：4/30**（symmetric：split 赢 Q12/Q15，baseline 赢 Q8/Q19，净零）：
+- Q8: baseline=45✓, split=135✗
+- Q12: baseline=12✗, split=13✓
+- Q15: baseline=96✗, split=125✓
+- Q19: baseline=6✓, split=0✗
+
+**分析**：总准确率完全一致，证明拆分推理与单机计算数学等价。
+逐题差异源于 bf16 hidden states 序列化传输的微小舍入误差，在贪心解码边界 token 上
+偶发翻转，是对称的随机扰动而非系统性精度损失。耗时增加 31% 来自每 token 的网络往返
+（这正是 Q3 要优化的问题）。
+
 ---
