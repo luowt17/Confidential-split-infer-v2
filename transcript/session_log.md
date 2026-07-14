@@ -113,3 +113,48 @@
   需要重写为 5.x 的 `create_causal_mask`（通过提取到 model_utils.py 解决）
 
 ---
+
+## Session 3: 全量验证 (模型下载完成后) — 2026-07-14
+
+### 用户指令
+> 继续完成任务，按小阶段写消息通知我进度，并写到日志。
+
+### Agent 行为
+模型 Qwen2.5-7B-Instruct 下载完成 (15GB)，依次跑通四题的完整验证。
+详细运行结果见 `run_log.md`，此处记录协作过程与踩坑。
+
+1. **Q1 完整 PoC**：真实 Qwen2.5-7B 上验证——embedding 输出 100% 可逆，
+   过 14 层降到 7%，DP noise σ=0.5 降到 0.78%，随机投影无效（伪逆可破）。
+2. **Q2 拆分推理**：启动双 server，curl 返回文本成功；GSM8K 拆分 86.7% = 单机 86.7%
+   （差异 0.0%），证明计算等价。
+3. **Q3 优化**：请求级流水线吞吐 1.73×（16.32→28.28 tok/s），INT8 压缩 2×。
+4. **Q4 预测**：用实测数据校准（自洽误差 <0.2ms），补充张量并行维度，
+   得出 Qwen3-32B 需 8× H20 才满足 SLO。
+
+### Agent 失败点与纠正（本 session 踩的坑）
+1. **bf16 dtype**：random_projection 用 `torch.linalg.pinv` 不支持 bf16 → 崩溃。
+   修复：投影内部转 float32。
+2. **transformers 5.x API**：`apply_chat_template(return_tensors="pt")` 返回
+   `BatchEncoding` dict 而非 tensor → `input_ids.shape` 报错。
+   修复：加 `return_dict=True` 取 `["input_ids"]`。
+3. **datasets repo id**：`gsm8k` → 需完整 `openai/gsm8k`。
+4. **tmux 不可用**：本沙盒环境 tmux 会话无法保持存活（exit 144），
+   改用后台进程 + tee 日志文件。
+5. **Q4 缺张量并行维度**：初版单 GPU 上 32B 全超 SLO，不符合生产实际。
+   补充 `--tp-size` 参数后得到合理的 TP=8 部署预测。
+
+### 产出
+- 4 题全部验证通过，结果记录在 `run_log.md`（含可核验数据表）
+- 所有代码 bug 修复并提交
+- 本 transcript + retrospective
+
+### 最终交付状态
+| 题目 | 交付物 | 状态 |
+|------|--------|------|
+| Q1 | 方案对比矩阵 + 攻击 PoC | ✅ embedding 100% 可逆已证 |
+| Q2 | 拆分推理 + GSM8K 对齐 | ✅ 86.7%=86.7%, curl 可用 |
+| Q3 | 网络模拟 + 优化 benchmark | ✅ 1.73× 吞吐, 2× 压缩 |
+| Q4 | 预测脚本 + 校准 | ✅ 自洽 + TP=8 外推 |
+| 通用 | transcript + retrospective + 单命令复现 | ✅ |
+
+---
