@@ -40,6 +40,7 @@ class PredictionInputs:
     mfu: float = 0.4              # Model FLOPs Utilization (prefill)
     mbu: float = 0.6             # Memory Bandwidth Utilization (decode)
     pipeline_factor: float = 1.0  # 请求级流水线并发度
+    tp_size: int = 1             # 张量并行度 (云端 GPU 数)
 
 
 def model_flops_per_token(model: dict) -> float:
@@ -87,12 +88,17 @@ def predict(inp: PredictionInputs) -> dict:
     flops_per_token = model_flops_per_token(model)
     weight_bytes = model_weight_bytes(model)
 
+    # 张量并行：TP 个 GPU 聚合算力与显存带宽 (忽略通信开销的理想上界)
+    tp = max(1, inp.tp_size)
+    agg_flops = gpu_flops * tp
+    agg_bw = gpu_bw * tp
+
     # ===== Prefill (compute-bound) =====
     prefill_flops = flops_per_token * inp.input_len
-    prefill_compute_s = prefill_flops / (gpu_flops * inp.mfu)
+    prefill_compute_s = prefill_flops / (agg_flops * inp.mfu)
 
     # ===== Decode (memory-bound: 每 token 加载全部权重) =====
-    decode_compute_s = weight_bytes / (gpu_bw * inp.mbu)
+    decode_compute_s = weight_bytes / (agg_bw * inp.mbu)
 
     # ===== 网络开销 (拆分推理) =====
     prefill_net_s = 0.0
@@ -127,6 +133,7 @@ def predict(inp: PredictionInputs) -> dict:
         "max_rps": max_rps,
         "flops_per_token_gflops": flops_per_token / 1e9,
         "weight_gb": weight_bytes / 1e9,
+        "tp_size": tp,
     }
 
 
@@ -157,6 +164,7 @@ def main():
     parser.add_argument("--mfu", type=float, default=0.4)
     parser.add_argument("--mbu", type=float, default=0.6)
     parser.add_argument("--pipeline-factor", type=float, default=1.0)
+    parser.add_argument("--tp-size", type=int, default=1, help="张量并行度 (云端 GPU 数)")
     args = parser.parse_args()
 
     models = load_specs("model_specs.json")
@@ -178,13 +186,14 @@ def main():
         mfu=args.mfu,
         mbu=args.mbu,
         pipeline_factor=args.pipeline_factor,
+        tp_size=args.tp_size,
     )
 
     pred = predict(inp)
     slo = check_slo(pred, args.ttft_slo, args.tpot_slo)
 
     print("=" * 60)
-    print(f"性能预测: {models[args.model]['name']} on {gpus[args.gpu]['name']}")
+    print(f"性能预测: {models[args.model]['name']} on {args.tp_size}× {gpus[args.gpu]['name']}")
     print("=" * 60)
     print(f"\n配置:")
     print(f"  输入长度: {args.input_len} tokens")

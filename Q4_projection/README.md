@@ -27,7 +27,23 @@ max_rps = pipeline_factor / e2e
 关键参数：
 - **MFU** (Model FLOPs Utilization)：prefill 计算效率，典型 0.3-0.5
 - **MBU** (Memory Bandwidth Utilization)：decode 显存带宽效率，典型 0.5-0.7
+- **tp_size**：张量并行度，TP 聚合算力和显存带宽（32B+ 模型满足 TTFT SLO 必需）
 - 二者通过 Q2/Q3 实测数据校准
+
+## 实测校准结果 (Session 3)
+
+用 Qwen2.5-7B on RTX3090 拆分推理实测（带网络模拟）校准：
+- 实测 TTFT=104ms, TPOT=61ms → MFU=0.157, MBU=0.290
+- 自洽验证：反预测得 TTFT=103.8ms/TPOT=61.01ms，与实测吻合
+
+大模型外推（4K输入/3s TTFT/100ms TPOT SLO）：
+| 场景 | TTFT | TPOT | Max RPS | SLO |
+|------|------|------|---------|-----|
+| Qwen3-32B, 单 H20 | 8151ms | 31.7ms | 0.06 | ✗ |
+| Qwen3-32B, 8× H20 (TP=8) | 970ms | 8.35ms | 2.57 | ✓ |
+| DeepSeek-V3, 8× H20 (TP=8) | 1037ms | 8.88ms | 2.42 | ✓ |
+
+**关键发现**：单 GPU 无法满足 32B 的 TTFT SLO，必须张量并行 TP=8。
 
 ## 数据库
 

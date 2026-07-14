@@ -133,3 +133,35 @@ GPU 分时服务多请求，但总吞吐显著提升。
 结论：INT8 per-token 量化 2× 压缩，余弦相似度 >0.9999，对输出影响极小。
 
 ---
+
+### Q4 性能预测与校准 ✅
+
+**校准（用 Q2/Q3 实测数据）**：
+- 实测 Qwen2.5-7B on RTX3090（拆分，带网络模拟）：TTFT=104ms, TPOT=61ms
+- 反推：MFU=0.157, MBU=0.290
+- 自洽验证：用校准参数反预测得 TTFT=103.8ms, TPOT=61.01ms —— 与实测几乎完全吻合
+
+**大模型外推（SLO: 4K 输入 / 3s TTFT / 100ms TPOT）**：
+
+| 场景 | TTFT | TPOT | Max RPS | SLO |
+|------|------|------|---------|-----|
+| Qwen3-32B, 单 H20 | 8151ms | 31.7ms | 0.06 | ✗ TTFT 超时 |
+| **Qwen3-32B, 8× H20 (TP=8, pipeline=8)** | **970ms** | **8.35ms** | **2.57** | ✓ 全满足 |
+| DeepSeek-V3, 8× H20 (TP=8) | 1037ms | 8.88ms | 2.42 | ✓ 全满足 |
+
+**核心发现**：
+1. **单 GPU 无法满足 32B 模型的 TTFT SLO**——4K prefill 在单 H20 需 8.1s，远超 3s。
+   必须靠张量并行（TP=8）把 prefill 计算分摊到 8 卡，TTFT 降到 970ms。
+2. TPOT 由 decode（memory-bound）+ 5ms 网络 RTT 组成；TP 聚合显存带宽后 TPOT 降到 8ms。
+3. 拆分推理的网络开销（decode 每 token +5ms RTT）在大模型下占比很小（TPOT 8ms 中占 5ms
+   看似高，但相对 SLO 100ms 余量充足）。
+4. 最大请求率 = pipeline_factor / e2e_time；TP=8 + pipeline=8 时 Qwen3-32B 达 2.57 req/s。
+
+**校准局限（诚实记录）**：从 42-token 小 prompt 校准的 MFU=0.157 偏低（prefill 被固定开销
+主导，非 compute-bound），直接外推大 prefill 会过度悲观（见 [4/4] 未满足 SLO）。
+生产场景应用大 prompt 实测校准 MFU（典型 0.4-0.5），故 [2/4][3/4] 用文献典型值 0.45。
+
+**Agent 改进**：初版 projection 无张量并行维度，单 H20 上 32B 全部超 SLO，不符合生产实际。
+补充 `--tp-size` 参数（TP 聚合算力和显存带宽），得到符合实际的 TP=8 部署预测。
+
+---
