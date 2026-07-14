@@ -60,7 +60,7 @@ def main():
 
     print(f"加载 GSM8K 数据集...")
     from datasets import load_dataset
-    dataset = load_dataset("gsm8k", "main", split="test")
+    dataset = load_dataset("openai/gsm8k", "main", split="test")
     samples = dataset.select(range(min(args.num_samples, len(dataset))))
 
     print(f"评测 {len(samples)} 条样本 (baseline, device={args.device})")
@@ -74,11 +74,12 @@ def main():
         question = sample["question"]
         gold = extract_gold(sample["answer"])
 
-        # 应用 chat template
+        # 应用 chat template (transformers 5.x 返回 BatchEncoding dict)
         messages = [{"role": "user", "content": GSM8K_PROMPT.format(question=question)}]
-        input_ids = tokenizer.apply_chat_template(
-            messages, add_generation_prompt=True, return_tensors="pt"
-        ).to(args.device)
+        encoded = tokenizer.apply_chat_template(
+            messages, add_generation_prompt=True, return_tensors="pt", return_dict=True
+        )
+        input_ids = encoded["input_ids"].to(args.device)
 
         with torch.no_grad():
             output = model.generate(

@@ -52,7 +52,7 @@ def main():
 
     print(f"加载 GSM8K 数据集...")
     from datasets import load_dataset
-    dataset = load_dataset("gsm8k", "main", split="test")
+    dataset = load_dataset("openai/gsm8k", "main", split="test")
     samples = dataset.select(range(min(args.num_samples, len(dataset))))
 
     print(f"评测 {len(samples)} 条样本 (API: {args.api_url})")

@@ -145,11 +145,12 @@ async def generate_tokens(
     session_id = str(uuid.uuid4())
     device = app.state.device
 
-    # 应用 chat template
+    # 应用 chat template (transformers 5.x 返回 BatchEncoding dict)
     messages = [{"role": "user", "content": prompt}]
-    input_ids = tokenizer.apply_chat_template(
-        messages, add_generation_prompt=True, return_tensors="pt"
-    ).to(device)
+    encoded = tokenizer.apply_chat_template(
+        messages, add_generation_prompt=True, return_tensors="pt", return_dict=True
+    )
+    input_ids = encoded["input_ids"].to(device)
 
     prompt_len = input_ids.shape[1]
     eos_token_id = tokenizer.eos_token_id

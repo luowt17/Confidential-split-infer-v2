@@ -53,3 +53,31 @@ DP Noise (Gaussian)：
 **Agent 失败点**：首次运行 random_projection 因 bf16/float32 dtype 不匹配崩溃（`torch.linalg.pinv` 不支持 bf16）。修复：投影运算内部转 float32，返回时转回原 dtype。
 
 ---
+
+### Q2 拆分推理 — 服务启动与功能测试 ✅
+
+**部署**：
+- Cloud server (GPU:1)：28 层 decoder，健康检查返回 `num_layers:28`
+- On-prem server (GPU:0)：embedding + lm_head + 自回归循环
+- 通信：HTTP + torch.save 序列化 + base64
+
+**curl 功能测试（拆分推理，原始 token 不出企业侧）**：
+| 输入 | 输出 | TTFT | TPOT |
+|------|------|------|------|
+| "What is 2+3?" | "5" ✓ | 619ms* | - |
+| "用一句话介绍你自己" | "我是Qwen，由阿里云开发的大型语言模型..." ✓ | 61ms | 47.8ms |
+| "The capital of France is" (OpenAI API) | "The capital of France is Paris." ✓ | 111ms | 59.4ms |
+
+（*首次请求含 CUDA 初始化开销）
+
+拆分推理机制验证成功：embedding 在 on-prem → hidden states 经 HTTP 到 cloud →
+28 层 transformer → hidden states 回传 → on-prem lm_head 采样。云端全程只见中间层激活。
+
+**Agent 失败点**：
+1. transformers 5.x 的 `apply_chat_template(return_tensors="pt")` 返回 `BatchEncoding` dict
+   而非 tensor，导致 `input_ids.shape[1]` 抛 AttributeError。修复：加 `return_dict=True`
+   并取 `encoded["input_ids"]`。
+2. `datasets` 新版要求完整 repo id：`gsm8k` → `openai/gsm8k`。
+3. tmux 会话在本沙盒环境无法保持存活（exit 144），改用后台进程 + tee 日志。
+
+---
