@@ -88,15 +88,18 @@ def random_projection(
     降维后信息损失，使重建更困难。
     """
     hidden_dim = hidden_states.shape[-1]
-    gen = torch.Generator(device=hidden_states.device).manual_seed(seed)
-    R = torch.randn(proj_dim, hidden_dim, generator=gen, device=hidden_states.device)
+    orig_dtype = hidden_states.dtype
+    # 用 float32 做投影运算（pinv 不支持 bf16，且数值更稳定）
+    h = hidden_states.float()
+    gen = torch.Generator(device=h.device).manual_seed(seed)
+    R = torch.randn(proj_dim, hidden_dim, generator=gen, device=h.device)
     R = R / (hidden_dim ** 0.5)  # 缩放保持范数
-    projected = hidden_states @ R.T  # [B, S, proj_dim]
+    projected = h @ R.T  # [B, S, proj_dim]
     # 攻击者只拿到 projected，无法精确恢复 hidden_states（欠定系统）
     # 但可以用 R^+ 做伪逆近似
     R_pinv = torch.linalg.pinv(R)  # [hidden_dim, proj_dim]
     reconstructed = projected @ R_pinv.T  # [B, S, hidden_dim]
-    return reconstructed
+    return reconstructed.to(orig_dtype)
 
 
 def evaluate_recovery(
